@@ -1,0 +1,8 @@
+# Keeps the GitHub Actions the workflows use on their latest stable versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    groups:
+      actions: { patterns: ["*"] }
