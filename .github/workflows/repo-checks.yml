@@ -10,9 +10,12 @@ name: No AI traces and secrets
 #   private key block or a token-shaped string. End a deliberate example line with
 #   "secret-scan: allow".
 # An AI footer in a pull request's description only gets a warning: it never reaches the history.
+# A pull request's title is checked too, since it becomes the merge commit's message; editing the
+# title runs the check again. A push that is a merged pull request is not checked twice.
 # It uses no actions (plain git and Python), so it runs whatever the repository's Actions policy.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -27,6 +30,9 @@ concurrency:
 jobs:
   check:
     name: check (AI traces, secrets)
+    # A push of a merged pull request ("Title (#N)" or "Merge pull request #N") was already
+    # checked on its pull request, title included, so it is skipped before a runner starts.
+    if: "${{ github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request #') || contains(github.event.head_commit.message, ' (#')) }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -36,6 +42,7 @@ jobs:
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       BEFORE: ${{ github.event.before }}
       PR_BODY: ${{ github.event.pull_request.body }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
       HEAD_REF: ${{ github.head_ref }}
     steps:
       - name: Fetch the change
@@ -118,6 +125,9 @@ jobs:
 
           if os.environ.get("EVENT") == "pull_request":
               body = os.environ.get("PR_BODY") or ""
+              title = os.environ.get("PR_TITLE") or ""
+              if AI_LINE.match(title) or re.search(r"\b(claude|anthropic)\b|claude/", title, re.I):
+                  errors.append(f"pull request title {title!r}: it becomes the merge commit's message; remove the AI trace")
               if (os.environ.get("HEAD_REF") or "").lower().startswith("claude/"):
                   errors.append(f"branch {os.environ['HEAD_REF']}: claude/ branch names end up in merge messages; use a neutral name")
               if re.search(r"generated (with|by) \[claude code\]\(|claude\.ai/code|co-authored-by:.*(claude|anthropic)", body, re.I):
