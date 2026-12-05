@@ -71,11 +71,8 @@
   </td>
   <td valign="middle">
     <a href="https://github.com/Dream1Works/Telltrace"><b>Telltrace</b></a><br>
-    <sub>افحص هواتف iPhone وAndroid بحثًا عن آثار برامج التجسس المعروفة، دون الحاجة إلى الطرفية (Terminal). لأجهزة Mac وWindows.</sub><br>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-latest-release.svg" alt="أحدث إصدار"></a>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-downloads.svg" alt="التنزيلات"></a>
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-macos.svg" alt="macOS">
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-windows.svg" alt="Windows">
+    <sub>افحص هواتف iPhone وAndroid بحثًا عن آثار برامج التجسس المعروفة، دون الحاجة إلى الطرفية (Terminal). لأجهزة Mac، من Mac App Store.</sub><br>
+    <a href="https://apps.apple.com/app/id6840165218"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-app-store.svg" alt="حمّله من Mac App Store"></a>
   </td>
 </tr>
 <tr>

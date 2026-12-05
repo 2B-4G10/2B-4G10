@@ -69,11 +69,8 @@
   </td>
   <td valign="middle">
     <a href="https://github.com/Dream1Works/Telltrace"><b>Telltrace</b></a><br>
-    <sub>无需使用终端（Terminal），即可检查 iPhone 和 Android 手机上是否有已知间谍软件的痕迹。支持 Mac 和 Windows。</sub><br>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-latest-release.svg" alt="最新版本"></a>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-downloads.svg" alt="下载量"></a>
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-macos.svg" alt="macOS">
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-windows.svg" alt="Windows">
+    <sub>无需使用终端（Terminal），即可检查 iPhone 和 Android 手机上是否有已知间谍软件的痕迹。适用于 Mac，可在 Mac App Store 获取。</sub><br>
+    <a href="https://apps.apple.com/app/id6840165218"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-app-store.svg" alt="在 Mac App Store 下载"></a>
   </td>
 </tr>
 <tr>

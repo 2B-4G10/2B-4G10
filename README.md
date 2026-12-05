@@ -69,11 +69,8 @@
   </td>
   <td valign="middle">
     <a href="https://github.com/Dream1Works/Telltrace"><b>Telltrace</b></a><br>
-    <sub>Check iPhones and Android phones for traces of known spyware, without the Terminal. For Mac and Windows.</sub><br>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-latest-release.svg" alt="Latest release"></a>
-    <a href="https://github.com/Dream1Works/Telltrace/releases"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-downloads.svg" alt="Downloads"></a>
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-macos.svg" alt="macOS">
-    <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-windows.svg" alt="Windows">
+    <sub>Check iPhones and Android phones for traces of known spyware, without the Terminal. For Mac, from the Mac App Store.</sub><br>
+    <a href="https://apps.apple.com/app/id6840165218"><img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-telltrace-app-store.svg" alt="Download on the Mac App Store"></a>
   </td>
 </tr>
 <tr>
