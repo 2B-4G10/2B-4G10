@@ -1,0 +1,127 @@
+name: Storage cleanup (shared)
+
+# One storage cleanup for every repository: each one keeps only a short storage-cleanup.yml that
+# sets its schedule and calls this file. Actions storage of private repositories counts against
+# the account's 2 GB, billed by the hour. A run deletes, in the repository that calls it:
+#   - artifacts beyond the newest max_keep of each kind, however new, and artifacts older than
+#     keep_days beyond the newest keep_latest of each kind. A kind is the artifact's name without
+#     versions, numbers and commit hashes, counted separately for the default branch, for each
+#     branch of an open pull request (a PR held for a test keeps its builds) and for all other
+#     branches together. Names matching protect (R8 mappings by default) are never deleted;
+#   - caches of pull requests that are closed (nothing can restore them again);
+#   - caches superseded by a newer one with the same key on the same branch, unused for a day
+#     (restore-keys always pick the newest; old ones only crowd out live caches at 10 GB).
+#     setup-gradle's shared entries (dependencies, transforms, ...) are left to setup-gradle:
+#     an old one can still be in use; only its per-job gradle-home entries are pruned.
+# The calling job needs permissions actions: write and pull-requests: read.
+#
+# A caller:
+#   on:
+#     schedule:
+#       - cron: '43 2 */2 * *'
+#     workflow_dispatch:
+#       inputs:
+#         dry_run: {description: Only list what would be deleted, type: boolean, default: true}
+#   permissions:
+#     actions: write
+#     pull-requests: read
+#   concurrency:
+#     group: storage-cleanup
+#   jobs:
+#     prune:
+#       uses: 2B-4G10/2B-4G10/.github/workflows/storage-cleanup.yml@main
+#       with:
+#         dry_run: ${{ inputs.dry_run || false }}
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: Only list what would be deleted
+        type: boolean
+        default: false
+      keep_days:
+        description: Artifacts younger than this many days keep up to max_keep of each kind
+        type: number
+        default: 1
+      keep_latest:
+        description: Artifacts kept of each kind once older than keep_days
+        type: number
+        default: 2
+      max_keep:
+        description: Artifacts kept of each kind however new
+        type: number
+        default: 3
+      protect:
+        description: Artifact names matching this pattern (awk regex) are never deleted
+        type: string
+        default: mapping
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  prune:
+    name: Delete old artifacts and dead caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      KEEP_DAYS: ${{ inputs.keep_days }}
+      KEEP_LATEST: ${{ inputs.keep_latest }}
+      MAX_KEEP: ${{ inputs.max_keep }}
+      PROTECT: ${{ inputs.protect }}
+      DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+    steps:
+      - name: Delete old artifacts and dead caches
+        run: |
+          set -euo pipefail
+          now=$(date +%s)
+          # The default branch, read from the repository (a scheduled event's payload doesn't always carry it).
+          MAIN=$(gh api "repos/$REPO" --jq .default_branch)
+          del() { # kind, id, label, bytes
+            if [ "$DRY_RUN" = 1 ]; then echo "would delete $3"
+            else gh api -X DELETE "repos/$REPO/actions/$1/$2" >/dev/null || return 1; fi
+            count=$((count + 1)); bytes=$((bytes + $4))
+          }
+          report() { echo "- $1: $count, $((bytes / 1048576)) MB" | tee -a "$GITHUB_STEP_SUMMARY"; count=0; bytes=0; }
+          count=0; bytes=0
+          [ "$DRY_RUN" = 1 ] && echo "**Dry run**: nothing was deleted." >> "$GITHUB_STEP_SUMMARY"
+          # Open pull requests: their numbers (for caches) and branches (for artifacts).
+          openprs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | [.number, .head.ref] | @tsv')
+          open=" $(cut -f1 <<< "$openprs" | tr '\n' ' ') "
+          openrefs=" $(cut -f2 <<< "$openprs" | tr '\n' ' ') "
+
+          while IFS=$'\t' read -r id name size _ branch; do
+            del artifacts "$id" "artifact $name ($branch)" "$size" || true
+          done < <(gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired | not)
+                    | [.id, .name, .size_in_bytes, (.created_at | fromdate), (.workflow_run.head_branch // "")] | @tsv' |
+            sort -t$'\t' -k4,4nr |
+            awk -F'\t' -v cutoff=$((now - KEEP_DAYS * 86400)) -v keep="$KEEP_LATEST" -v max="$MAX_KEEP" -v protect="$PROTECT" -v main="$MAIN" -v openrefs="$openrefs" '
+              { kind = $2; gsub(/[0-9a-f]{7,40}$/, "", kind); gsub(/[0-9]+/, "#", kind)
+                kind = kind ($5 == main ? " main" : ($5 != "" && index(openrefs, " " $5 " ") ? " pr " $5 : " other"))
+                n = ++seen[kind]
+                if ($2 !~ protect && (n > max || (n > keep && $4 < cutoff))) print }')
+          report "Artifacts deleted"
+
+          caches=$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.id, .key, .size_in_bytes, (.created_at | sub("\\.[0-9]+"; "") | fromdate),
+                  (.last_accessed_at | sub("\\.[0-9]+"; "") | fromdate), .ref] | @tsv')
+
+          while IFS=$'\t' read -r id key size _ _ ref; do
+            pr=${ref#refs/pull/}; pr=${pr%%/*}
+            case "$open" in *" $pr "*) continue ;; esac
+            del caches "$id" "cache of closed #$pr: $key" "$size" || true
+          done < <(awk -F'\t' '$6 ~ /^refs\/pull\//' <<< "$caches")
+          report "Caches of closed pull requests deleted"
+
+          while IFS=$'\t' read -r id key size _ _ _; do
+            del caches "$id" "superseded cache $key" "$size" || true
+          done < <(sort -t$'\t' -k4,4nr <<< "$caches" |
+            awk -F'\t' -v old=$((now - 86400)) '
+              $2 ~ /^gradle-/ && $2 !~ /^gradle-home-/ { next }
+              $6 !~ /^refs\/pull\// { group = $6 " " $2; gsub(/[0-9a-f]{16,}/, "H", group)
+                if (seen[group]++ && $5 < old) print }')
+          report "Superseded caches deleted"
