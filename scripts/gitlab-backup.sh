@@ -15,8 +15,15 @@
 #               releases.json            releases, their notes and asset lists
 #               releases/<tag>/<asset id>-<file>   each release file
 #
-# Nothing is ever deleted on GitLab: deleted branches, issues and release files stay there.
-# Each export commit keeps the previous one as its parent, so earlier states stay readable.
+# Each run leaves a clean mirror, with no leftovers or duplicates:
+#   - branches and tags deleted on GitHub are deleted on GitLab too (code and wiki);
+#   - the export's files show GitHub as it is now: a release file that was deleted or replaced
+#     on GitHub leaves the export's current files;
+#   - fields GitHub changes without a real change (download counts, star counts) are left out,
+#     so a night with no real change adds no commit.
+# Nothing is lost: each export commit keeps the previous one as its parent, so every earlier
+# state, removed release files included, stays in the github-export branch's history. A
+# repository deleted or renamed on GitHub keeps its GitLab project untouched.
 # Release files and reviews already on GitLab are not downloaded again.
 # Logs are public, so no repository, file or group name is printed; only counts are.
 #
@@ -44,8 +51,9 @@ warn() { failed=$((failed + 1)); echo "::warning::Repository number $total: $1";
 # A name usable as one path segment.
 safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._+=@-' '_'; }
 
-# All pages of a list endpoint as one JSON array.
-gh_list() { GH_TOKEN=$token gh api --paginate --slurp "$1" | jq 'add // []'; }
+# All pages of a list endpoint as one JSON array, keys sorted so unchanged data stays identical.
+# $2 is an optional jq filter for each item, to drop fields that change without a real change.
+gh_list() { GH_TOKEN=$token gh api --paginate --slurp "$1" | jq -S "add // [] | map(${2:-.})"; }
 
 copy_code() {  # owner name target -> 0 on success
   local dir="$work/code.git" url="https://gitlab.com/$GITLAB_GROUP/$3.git"
@@ -54,7 +62,9 @@ copy_code() {  # owner name target -> 0 on success
     clone -q --bare "https://github.com/$1/$2.git" "$dir" >/dev/null 2>&1 || return 1
   git -C "$dir" config http.https://github.com/.extraheader "$GH_AUTH"
   git -C "$dir" config http.https://gitlab.com/.extraheader "$GL_AUTH"
-  git -C "$dir" push -q "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
+  # --prune removes branches and tags deleted on GitHub; the export branch is left alone.
+  git -C "$dir" push -q --prune "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
+    "^refs/heads/$EXPORT_BRANCH" \
     >/dev/null 2>&1 || return 1
   if [ -n "$(git -C "$dir" lfs ls-files --all --name-only 2>/dev/null | head -n 1)" ]; then
     if git -C "$dir" lfs fetch --all origin >/dev/null 2>&1 \
@@ -73,7 +83,7 @@ copy_wiki() {  # owner name target; a repository without wiki pages has nothing 
   git -c "http.https://github.com/.extraheader=$GH_AUTH" \
     clone -q --bare "https://github.com/$1/$2.wiki.git" "$dir" >/dev/null 2>&1 || return 0
   if git -C "$dir" -c "http.https://gitlab.com/.extraheader=$GL_AUTH" \
-       push -q "https://gitlab.com/$GITLAB_GROUP/$3.wiki.git" '+refs/heads/*:refs/heads/*' \
+       push -q --prune "https://gitlab.com/$GITLAB_GROUP/$3.wiki.git" '+refs/heads/*:refs/heads/*' \
        >/dev/null 2>&1; then
     wikis=$((wikis + 1))
   else
@@ -100,18 +110,23 @@ export_meta() {  # owner name target -> 0 on success
 
   gh_list "$repo/issues?state=all&per_page=100" > issues.json || return 1
   gh_list "$repo/issues/comments?per_page=100" > issue-comments.json || return 1
-  gh_list "$repo/pulls?state=all&per_page=100" > pulls.json || return 1
+  gh_list "$repo/pulls?state=all&per_page=100" \
+    '.head.repo |= (if . then {full_name} else . end) | .base.repo |= (if . then {full_name} else . end)' \
+    > pulls.json || return 1
   gh_list "$repo/pulls/comments?per_page=100" > review-comments.json || return 1
-  gh_list "$repo/releases?per_page=100" > releases.json || return 1
+  gh_list "$repo/releases?per_page=100" '.assets |= map(del(.download_count))' > releases.json \
+    || return 1
 
   mkdir -p reviews
   for n in $(jq -r --arg s "$since" '.[] | select($s == "" or .updated_at >= $s) | .number' pulls.json); do
     gh_list "$repo/pulls/$n/reviews?per_page=100" > "reviews/$n.json" || return 1
   done
 
+  : > current-assets.txt
   while IFS=$'\t' read -r id tag file size; do
     [ -n "$id" ] || continue
     path="releases/$(safe "$tag")/$id-$(safe "$file")"
+    printf '%s\n' "$path" >> current-assets.txt
     git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue
     if [ "$size" -gt $((MAX_ASSET_MB * 1024 * 1024)) ]; then
       assets_skipped=$((assets_skipped + 1))
@@ -123,7 +138,12 @@ export_meta() {  # owner name target -> 0 on success
     assets_new=$((assets_new + 1))
   done < <(jq -r '.[] | .tag_name as $t | .assets[] | [.id, $t, .name, .size] | @tsv' releases.json)
 
-  # Stage only the files written now: files from earlier exports are absent here but kept.
+  # Release files no longer on GitHub (deleted, or replaced by a new upload) leave the current
+  # files; earlier export commits keep them. Other files from earlier exports are absent from
+  # this checkout but still current, so only the files written now are staged.
+  git ls-files -- releases/ | grep -vxF -f current-assets.txt \
+    | git rm -q --cached --pathspec-from-file=- 2>/dev/null
+  rm -f current-assets.txt
   git add --ignore-removal -- . || return 1
   if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then
     exports=$((exports + 1)); return 0
