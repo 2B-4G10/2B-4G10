@@ -1,0 +1,61 @@
+name: Badges & reports controller
+
+# Manual fan-out to refresh the badge and report workflows across the repositories, on demand.
+# Each repository still refreshes itself on its own daily schedule; this is only a one-click
+# "refresh now" from one place. It runs nothing itself: it just dispatches each target's own
+# workflow with gh.
+#
+# Settings (Settings -> Secrets and variables -> Actions):
+#   variable BADGES_CONTROLLER     set to any non-empty value (e.g. 1) to switch this on
+#   secret   GH_DISPATCH_TOKEN     fine-grained token, owner 2B-4G10, the repos below,
+#                                  Actions: read and write (Metadata is added automatically)
+#   secret   GH_DISPATCH_TOKEN_D1W the same, owner Dream1Works (for Re-TeleVIP)
+# Until BADGES_CONTROLLER is set the job is skipped before a runner starts, so it costs nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which badge/report workflow to refresh now
+        type: choice
+        default: all
+        options:
+          - all
+          - profile stats (2B-4G10/2B-4G10)
+          - downloads badge (2B-4G10/NoLockQS)
+          - reports (2B-4G10/Xbloom-Panel)
+          - download count (Dream1Works/Re-TeleVIP)
+
+permissions:
+  contents: read
+  actions: write   # only to dispatch this repository's own profile-stats workflow
+
+concurrency:
+  group: badges-controller
+
+jobs:
+  dispatch:
+    name: Refresh badges and reports
+    if: ${{ vars.BADGES_CONTROLLER != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TARGET: ${{ inputs.target }}
+      GH_LOCAL: ${{ github.token }}
+      TOKEN_2B: ${{ secrets.GH_DISPATCH_TOKEN }}
+      TOKEN_D1W: ${{ secrets.GH_DISPATCH_TOKEN_D1W }}
+    steps:
+      - name: Dispatch the chosen workflows
+        run: |
+          set -euo pipefail
+          fire() { # owner/repo  workflow  token
+            if [ -z "$3" ]; then echo "::warning::No token set for $1; skipped $2"; return 0; fi
+            echo "Refreshing $2 in $1"
+            GH_TOKEN="$3" gh workflow run "$2" --repo "$1" \
+              || echo "::warning::Could not dispatch $2 in $1 (check the token and that the workflow exists)"
+          }
+          want() { case "$TARGET" in all|"$1") return 0 ;; *) return 1 ;; esac; }
+          want "profile stats (2B-4G10/2B-4G10)"          && fire 2B-4G10/2B-4G10      stats.yml          "${TOKEN_2B:-$GH_LOCAL}" || true
+          want "downloads badge (2B-4G10/NoLockQS)"       && fire 2B-4G10/NoLockQS     downloads-badge.yml "$TOKEN_2B"  || true
+          want "reports (2B-4G10/Xbloom-Panel)"           && fire 2B-4G10/Xbloom-Panel reports.yml         "$TOKEN_2B"  || true
+          want "download count (Dream1Works/Re-TeleVIP)"  && fire Dream1Works/Re-TeleVIP download-count.yml "$TOKEN_D1W" || true
+          true
