@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Backs up every repository of 2B-4G10 and Dream1Works to private projects on GitLab.com.
+# Run nightly by .github/workflows/gitlab-backup.yml, which lists the settings it needs.
+#
+# For each repository it copies
+#   code      all branches and tags, plus their Git LFS files
+#   wiki      the GitHub wiki, into the GitLab project's wiki
+#   export    issues, pull requests, all their comments and reviews, and releases with their
+#             files, as a commit on the branch "github-export" of the same GitLab project:
+#               issues.json              issues and pull requests (state all)
+#               issue-comments.json      conversation comments on issues and pull requests
+#               pulls.json               pull requests (branches, merge state)
+#               review-comments.json     line comments in pull request reviews
+#               reviews/<number>.json    reviews of each pull request
+#               releases.json            releases, their notes and asset lists
+#               releases/<tag>/<asset id>-<file>   each release file
+#
+# Nothing is ever deleted on GitLab: deleted branches, issues and release files stay there.
+# Each export commit keeps the previous one as its parent, so earlier states stay readable.
+# Release files and reviews already on GitLab are not downloaded again.
+# Logs are public, so no repository, file or group name is printed; only counts are.
+#
+# Environment: GITLAB_TOKEN GITLAB_GROUP TOKEN_2B TOKEN_D1W DRY_RUN (1 = only count)
+set -uo pipefail
+
+MAX_ASSET_MB=${MAX_ASSET_MB:-1024}   # release files larger than this are skipped (with a warning)
+EXPORT_BRANCH=github-export
+AUTHOR_NAME="Faisal AlDossary"
+AUTHOR_EMAIL="62283064+2B-4G10@users.noreply.github.com"
+
+echo "::add-mask::$GITLAB_GROUP"
+for t in GITLAB_TOKEN TOKEN_2B TOKEN_D1W; do
+  [ -n "${!t:-}" ] || { echo "::error::Secret for $t is not set."; exit 1; }
+done
+
+basic() { printf 'AUTHORIZATION: basic %s' "$(printf '%s:%s' "$1" "$2" | base64 -w0)"; }
+GL_AUTH=$(basic oauth2 "$GITLAB_TOKEN")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+total=0 code_ok=0 lfs_repos=0 wikis=0 exports=0 assets_new=0 assets_skipped=0 failed=0
+warn() { failed=$((failed + 1)); echo "::warning::Repository number $total: $1"; }
+
+# A name usable as one path segment.
+safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._+=@-' '_'; }
+
+# All pages of a list endpoint as one JSON array.
+gh_list() { GH_TOKEN=$token gh api --paginate --slurp "$1" | jq 'add // []'; }
+
+copy_code() {  # owner name target -> 0 on success
+  local dir="$work/code.git" url="https://gitlab.com/$GITLAB_GROUP/$3.git"
+  rm -rf "$dir"
+  git -c "http.https://github.com/.extraheader=$GH_AUTH" \
+    clone -q --bare "https://github.com/$1/$2.git" "$dir" >/dev/null 2>&1 || return 1
+  git -C "$dir" config http.https://github.com/.extraheader "$GH_AUTH"
+  git -C "$dir" config http.https://gitlab.com/.extraheader "$GL_AUTH"
+  git -C "$dir" push -q "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
+    >/dev/null 2>&1 || return 1
+  if [ -n "$(git -C "$dir" lfs ls-files --all --name-only 2>/dev/null | head -n 1)" ]; then
+    if git -C "$dir" lfs fetch --all origin >/dev/null 2>&1 \
+       && git -C "$dir" lfs push --all "$url" >/dev/null 2>&1; then
+      lfs_repos=$((lfs_repos + 1))
+    else
+      warn "Git LFS files were not copied."
+    fi
+  fi
+  rm -rf "$dir"
+}
+
+copy_wiki() {  # owner name target; a repository without wiki pages has nothing to clone
+  local dir="$work/wiki.git"
+  rm -rf "$dir"
+  git -c "http.https://github.com/.extraheader=$GH_AUTH" \
+    clone -q --bare "https://github.com/$1/$2.wiki.git" "$dir" >/dev/null 2>&1 || return 0
+  if git -C "$dir" -c "http.https://gitlab.com/.extraheader=$GL_AUTH" \
+       push -q "https://gitlab.com/$GITLAB_GROUP/$3.wiki.git" '+refs/heads/*:refs/heads/*' \
+       >/dev/null 2>&1; then
+    wikis=$((wikis + 1))
+  else
+    warn "The wiki was not copied."
+  fi
+  rm -rf "$dir"
+}
+
+export_meta() {  # owner name target -> 0 on success
+  local repo="/repos/$1/$2" exp="$work/export" since="" n id tag file path size
+  rm -rf "$exp"
+  git init -q "$exp" || return 1
+  cd "$exp" || return 1
+  git config http.https://gitlab.com/.extraheader "$GL_AUTH"
+  git remote add origin "https://gitlab.com/$GITLAB_GROUP/$3.git"
+  git symbolic-ref HEAD "refs/heads/$EXPORT_BRANCH"
+  # The last export, without its file contents: its tree says which files are already there.
+  if git fetch -q --depth 1 --filter=blob:none origin "refs/heads/$EXPORT_BRANCH" 2>/dev/null; then
+    git update-ref "refs/heads/$EXPORT_BRANCH" FETCH_HEAD
+    git read-tree HEAD
+    # Reviews are fetched again only for pull requests changed since a day before that export.
+    since=$(date -u -d "$(git log -1 --format=%cI HEAD) - 1 day" +%Y-%m-%dT%H:%M:%SZ)
+  fi
+
+  gh_list "$repo/issues?state=all&per_page=100" > issues.json || return 1
+  gh_list "$repo/issues/comments?per_page=100" > issue-comments.json || return 1
+  gh_list "$repo/pulls?state=all&per_page=100" > pulls.json || return 1
+  gh_list "$repo/pulls/comments?per_page=100" > review-comments.json || return 1
+  gh_list "$repo/releases?per_page=100" > releases.json || return 1
+
+  mkdir -p reviews
+  for n in $(jq -r --arg s "$since" '.[] | select($s == "" or .updated_at >= $s) | .number' pulls.json); do
+    gh_list "$repo/pulls/$n/reviews?per_page=100" > "reviews/$n.json" || return 1
+  done
+
+  while IFS=$'\t' read -r id tag file size; do
+    [ -n "$id" ] || continue
+    path="releases/$(safe "$tag")/$id-$(safe "$file")"
+    git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue
+    if [ "$size" -gt $((MAX_ASSET_MB * 1024 * 1024)) ]; then
+      assets_skipped=$((assets_skipped + 1))
+      continue
+    fi
+    mkdir -p "${path%/*}"
+    GH_TOKEN=$token gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$id" \
+      > "$path" || return 1
+    assets_new=$((assets_new + 1))
+  done < <(jq -r '.[] | .tag_name as $t | .assets[] | [.id, $t, .name, .size] | @tsv' releases.json)
+
+  # Stage only the files written now: files from earlier exports are absent here but kept.
+  git add --ignore-removal -- . || return 1
+  if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then
+    exports=$((exports + 1)); return 0
+  fi
+  GIT_AUTHOR_NAME=$AUTHOR_NAME GIT_AUTHOR_EMAIL=$AUTHOR_EMAIL \
+  GIT_COMMITTER_NAME=$AUTHOR_NAME GIT_COMMITTER_EMAIL=$AUTHOR_EMAIL \
+    git commit -q -m "Export of issues, pull requests and releases" || return 1
+  git push -q origin "HEAD:refs/heads/$EXPORT_BRANCH" >/dev/null 2>&1 || return 1
+  exports=$((exports + 1))
+}
+
+# owner token-variable api-path prefix
+while read -r owner tokvar path prefix <&3; do
+  token=${!tokvar}
+  GH_AUTH=$(basic x-access-token "$token")
+  list=$(GH_TOKEN=$token gh api --paginate "$path" \
+    --jq ".[] | select(.owner.login == \"$owner\") | \"\(.name) \(.has_wiki)\"") \
+    || { echo "::error::Could not list the repositories of one owner."; failed=$((failed + 1)); continue; }
+  while read -r name has_wiki <&4; do
+    [ -n "$name" ] || continue
+    echo "::add-mask::$name"
+    target=$(printf '%s%s' "$prefix" "${name#.}" | tr -c 'A-Za-z0-9._\n-' '-')
+    echo "::add-mask::$target"
+    total=$((total + 1))
+    [ "${DRY_RUN:-0}" = 1 ] && continue
+    if ! copy_code "$owner" "$name" "$target"; then
+      warn "The code was not copied, so nothing else was."
+      continue
+    fi
+    code_ok=$((code_ok + 1))
+    [ "$has_wiki" = true ] && copy_wiki "$owner" "$name" "$target"
+    export_meta "$owner" "$name" "$target"; rc=$?
+    cd "$work" || exit 1
+    rm -rf "$work/export"
+    [ "$rc" = 0 ] || warn "Issues, pull requests and releases were not exported."
+  done 4<<< "$list"
+done 3<<'LIST'
+2B-4G10 TOKEN_2B /user/repos?affiliation=owner&per_page=100
+Dream1Works TOKEN_D1W /orgs/Dream1Works/repos?type=all&per_page=100 dream1works-
+LIST
+
+{
+  if [ "${DRY_RUN:-0}" = 1 ]; then
+    echo "**Dry run**: $total repositories would be backed up."
+  else
+    echo "Code copied for $code_ok of $total repositories (Git LFS files in $lfs_repos)."
+    echo "Wikis copied: $wikis. Exports of issues, pull requests and releases: $exports."
+    echo "New release files: $assets_new; skipped as larger than $MAX_ASSET_MB MB: $assets_skipped."
+    echo "Problems: $failed."
+  fi
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+[ "$failed" = 0 ]

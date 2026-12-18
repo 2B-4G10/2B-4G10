@@ -1,11 +1,16 @@
 name: GitLab backup
 
-# Copies every repository of 2B-4G10 and Dream1Works to private projects on GitLab.com, every
+# Backs up every repository of 2B-4G10 and Dream1Works to private projects on GitLab.com, every
 # night and on demand. Xposed-Modules-Repo is never included: only those two owners are listed.
 # Repositories are found each run, so a new repository is backed up from its first night on.
 #
-# What a run copies: all branches and tags. Branches deleted on GitHub stay on GitLab (it is a
-# backup). Pull request refs, issues, releases and Git LFS files are not copied.
+# What a run copies (scripts/gitlab-backup.sh has the details):
+#   code     all branches and tags, plus their Git LFS files
+#   wiki     the GitHub wiki, into the GitLab project's wiki
+#   export   issues, pull requests, comments, reviews and releases with their files, on the
+#            branch "github-export" of the same GitLab project
+# Nothing is deleted on GitLab: deleted branches, issues and release files stay (it is a backup).
+# Not copied: Actions secrets and repository settings (GitHub never hands those out).
 # A project that does not exist yet is created by the push itself; GitLab makes it private.
 #   2B-4G10/<name>     -> <GITLAB_GROUP>/<name>
 #   Dream1Works/<name> -> <GITLAB_GROUP>/dream1works-<name>   (a leading dot is dropped)
@@ -15,10 +20,10 @@ name: GitLab backup
 #
 # Settings (Settings -> Secrets and variables -> Actions):
 #   secret   GITLAB_TOKEN        GitLab personal access token, scope write_repository, with an expiry
-#   secret   GH_BACKUP_TOKEN     fine-grained token, owner 2B-4G10, all repositories,
-#                                Contents: read-only (Metadata: read-only is added automatically)
+#   secret   GH_BACKUP_TOKEN     fine-grained token, owner 2B-4G10, all repositories, read-only:
+#                                Contents, Issues, Pull requests (Metadata is added automatically)
 #   secret   GH_BACKUP_TOKEN_D1W the same, owner Dream1Works
-#   variable GITLAB_GROUP        the GitLab group path, for example 2b-4g10-backup
+#   variable GITLAB_GROUP        the GitLab group path, for example githubbackup2
 # Until GITLAB_GROUP is set the job is skipped before a runner starts, so it costs nothing.
 on:
   schedule:
@@ -41,7 +46,7 @@ jobs:
     name: Copy repositories to GitLab
     if: ${{ vars.GITLAB_GROUP != '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
       GITLAB_GROUP: ${{ vars.GITLAB_GROUP }}
@@ -49,50 +54,11 @@ jobs:
       TOKEN_D1W: ${{ secrets.GH_BACKUP_TOKEN_D1W }}
       DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '0' }}
     steps:
-      - name: Copy repositories
+      - name: Back up repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
-          echo "::add-mask::$GITLAB_GROUP"
-          for t in GITLAB_TOKEN TOKEN_2B TOKEN_D1W; do
-            [ -n "${!t}" ] || { echo "::error::Secret for $t is not set."; exit 1; }
-          done
-          gl_auth="AUTHORIZATION: basic $(printf 'oauth2:%s' "$GITLAB_TOKEN" | base64 -w0)"
-          ok=0; failed=0; total=0
-          work=$(mktemp -d)
-
-          # owner token-variable api-path prefix
-          while read -r owner tokvar path prefix; do
-            token=${!tokvar}
-            names=$(GH_TOKEN=$token gh api --paginate "$path" \
-              --jq ".[] | select(.owner.login == \"$owner\") | .name") \
-              || { echo "::error::Could not list the repositories of one owner."; failed=$((failed + 1)); continue; }
-            gh_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)"
-            for name in $names; do
-              echo "::add-mask::$name"
-              target=$(printf '%s%s' "$prefix" "${name#.}" | tr -c 'A-Za-z0-9._\n-' '-')
-              echo "::add-mask::$target"
-              total=$((total + 1))
-              [ "$DRY_RUN" = 1 ] && continue
-              dir="$work/$total.git"
-              if git -c "http.https://github.com/.extraheader=$gh_auth" \
-                   clone -q --bare "https://github.com/$owner/$name.git" "$dir" >/dev/null 2>&1 \
-                 && git -C "$dir" -c "http.https://gitlab.com/.extraheader=$gl_auth" \
-                   push -q "https://gitlab.com/$GITLAB_GROUP/$target.git" \
-                   '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' >/dev/null 2>&1; then
-                ok=$((ok + 1))
-              else
-                failed=$((failed + 1))
-                echo "::warning::Repository number $total was not copied."
-              fi
-              rm -rf "$dir"
-            done
-          done <<'LIST'
-          2B-4G10 TOKEN_2B /user/repos?affiliation=owner&per_page=100
-          Dream1Works TOKEN_D1W /orgs/Dream1Works/repos?type=all&per_page=100 dream1works-
-          LIST
-
-          {
-            [ "$DRY_RUN" = 1 ] && echo "**Dry run**: $total repositories would be copied." \
-              || echo "Copied $ok of $total repositories; $failed failed."
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$failed" = 0 ]
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/gitlab-backup.sh?ref=$GITHUB_SHA" > "$RUNNER_TEMP/backup.sh"
+          bash "$RUNNER_TEMP/backup.sh"
