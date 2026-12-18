@@ -4,7 +4,7 @@ name: Profile stats
 # stats branch, which holds a single commit that is replaced each time, and only when something changed.
 on:
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '23 5 * * *'
   push:
     branches: [main]
     paths: [scripts/stats.py, badges.json, .github/workflows/stats.yml]
