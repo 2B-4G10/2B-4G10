@@ -33,12 +33,24 @@
 # nothing on GitLab is overwritten or deleted, and the run ends with a warning. After checking
 # GitHub, run the workflow by hand with allow_rewrites ticked to let the change through.
 #
+# Long-term history: before a push deletes or force-updates a branch or tag on GitLab, its old
+# commit is saved under refs/archive/<UTC time>/heads/<name> (or .../tags/<name>) in the same
+# project. Those refs are hidden from GitLab's branch and tag lists, so the mirror stays clean,
+# but they keep the old history from ever being garbage-collected; fetch them with
+#   git fetch <project> 'refs/archive/*:refs/archive/*'
+# If the old commit cannot be saved first, nothing is deleted or overwritten.
+#
+# Expiring tokens: the run fails TOKEN_WARN_DAYS before a token expires, so GitHub emails in
+# time to renew it.
+#
 # Environment: GITLAB_TOKEN GITLAB_GROUP TOKEN_2B TOKEN_D1W DRY_RUN (1 = only count)
 #              ALLOW_REWRITES (1 = let held-back rewrites through)
 set -uo pipefail
 
 MAX_ASSET_MB=${MAX_ASSET_MB:-1024}   # release files larger than this are skipped (with a warning)
 MAX_BRANCH_DELETES=${MAX_BRANCH_DELETES:-10}
+TOKEN_WARN_DAYS=${TOKEN_WARN_DAYS:-21}
+RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 EXPORT_BRANCH=github-export
 AUTHOR_NAME="Faisal AlDossary"
 AUTHOR_EMAIL="62283064+2B-4G10@users.noreply.github.com"
@@ -59,7 +71,7 @@ GL_AUTH=$(basic oauth2 "$GITLAB_TOKEN")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-total=0 code_ok=0 lfs_repos=0 wikis=0 exports=0 assets_new=0 assets_skipped=0 failed=0 held=0
+total=0 code_ok=0 lfs_repos=0 wikis=0 exports=0 assets_new=0 assets_skipped=0 failed=0 held=0 archived=0 expiring=0
 warn() { failed=$((failed + 1)); echo "::warning::Repository number $total: $1"; }
 
 # A name usable as one path segment (no slashes, no leading dot).
@@ -86,7 +98,38 @@ guarded_push() {
     git -C "$dir" push -q "$url" "${plain[@]}" >/dev/null 2>&1
     return 0
   fi
+  archive_old_refs "$dir" "$url" "$plan" || return 1
   git -C "$dir" push -q --prune "$url" "$@" >/dev/null 2>&1
+}
+
+# Saves the GitLab commits that a planned push would delete or force-update under
+# refs/archive/$RUN_STAMP/..., before the push runs. dir url plan
+archive_old_refs() {
+  local dir=$1 url=$2 flag ref dst specs=()
+  while IFS=$'\t' read -r flag ref _; do
+    case $flag in
+      -|+) dst=${ref#*:}; specs+=("+$dst:refs/archive/$RUN_STAMP/${dst#refs/}") ;;
+    esac
+  done <<< "$3"
+  [ ${#specs[@]} -eq 0 ] && return 0
+  git -C "$dir" fetch -q --no-tags "$url" "${specs[@]}" >/dev/null 2>&1 || return 1
+  git -C "$dir" push -q "$url" "refs/archive/$RUN_STAMP/*:refs/archive/$RUN_STAMP/*" \
+    >/dev/null 2>&1 || return 1
+  archived=$((archived + ${#specs[@]}))
+}
+
+# Fails the run TOKEN_WARN_DAYS before a GitHub token expires. GitHub reports a personal
+# access token's expiry in a response header.
+check_token_expiry() {
+  local exp days
+  exp=$(GH_TOKEN=$token gh api -i /rate_limit 2>/dev/null \
+    | tr -d '\r' | sed -n 's/^[Gg]ithub-[Aa]uthentication-[Tt]oken-[Ee]xpiration: //p' | head -n 1)
+  [ -n "$exp" ] || return 0
+  days=$(( ($(date -u -d "$exp" +%s) - $(date -u +%s)) / 86400 ))
+  if [ "$days" -lt "$TOKEN_WARN_DAYS" ]; then
+    expiring=$((expiring + 1))
+    echo "::warning::A GitHub token expires in $days days. Renew it and update its secret."
+  fi
 }
 
 # All pages of a list endpoint as one JSON array, keys sorted so unchanged data stays identical.
@@ -196,6 +239,7 @@ export_meta() {  # owner name target -> 0 on success
 while read -r owner tokvar path prefix <&3; do
   token=${!tokvar}
   GH_AUTH=$(basic x-access-token "$token")
+  check_token_expiry
   list=$(GH_TOKEN=$token gh api --paginate "$path" \
     --jq ".[] | select(.owner.login == \"$owner\") | \"\(.name) \(.has_wiki)\"") \
     || { echo "::error::Could not list the repositories of one owner."; failed=$((failed + 1)); continue; }
@@ -230,7 +274,9 @@ LIST
     echo "Wikis copied: $wikis. Exports of issues, pull requests and releases: $exports."
     echo "New release files: $assets_new; skipped as larger than $MAX_ASSET_MB MB: $assets_skipped."
     echo "Problems: $failed. Rewrites held back by the safety brake: $held."
+    echo "Old commits saved under refs/archive before a delete or rewrite: $archived."
+    echo "Tokens expiring within $TOKEN_WARN_DAYS days: $expiring."
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-# A held-back rewrite also fails the run, so GitHub emails about it.
-[ "$failed" = 0 ] && [ "$held" = 0 ]
+# A held-back rewrite or an expiring token also fails the run, so GitHub emails about it.
+[ "$failed" = 0 ] && [ "$held" = 0 ] && [ "$expiring" = 0 ]

@@ -12,6 +12,9 @@ name: GitLab backup
 # Each run leaves a clean mirror: branches, tags and release files deleted on GitHub leave the
 # current view on GitLab, while the github-export branch's history keeps every earlier state.
 # Repositories deleted or renamed on GitHub keep their GitLab project untouched.
+# Long term: before anything on GitLab is deleted or overwritten, its old commit is saved under a
+# hidden refs/archive/... ref in the same project, so no history is ever garbage-collected; and the
+# run fails 21 days before a GitHub token expires, so GitHub emails in time to renew it.
 # Safety brake: a run that would force-update a default branch, change or delete a tag, or delete
 # many branches at once holds that change back and fails, so a damaged or compromised GitHub
 # repository cannot wipe its backup. Run by hand with allow_rewrites ticked to let it through.
@@ -56,6 +59,9 @@ jobs:
     if: ${{ vars.GITLAB_GROUP != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # only to keep this schedule switched on (first step)
     env:
       GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
       GITLAB_GROUP: ${{ vars.GITLAB_GROUP }}
@@ -64,6 +70,17 @@ jobs:
       DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '0' }}
       ALLOW_REWRITES: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_rewrites) && '1' || '0' }}
     steps:
+      # GitHub switches off scheduled workflows in a public repository after 60 days without
+      # activity (it emails first). Re-enabling on each scheduled run, as keep-alive tools do, is
+      # meant to reset that count so the nightly backup does not go quiet.
+      - name: Keep the nightly schedule switched on
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/gitlab-backup.yml/enable" >/dev/null \
+            || echo "::warning::Could not refresh the schedule."
+
       - name: Back up repositories
         env:
           GH_TOKEN: ${{ github.token }}
