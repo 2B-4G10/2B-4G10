@@ -27,10 +27,18 @@
 # Release files and reviews already on GitLab are not downloaded again.
 # Logs are public, so no repository, file or group name is printed; only counts are.
 #
+# Safety brake: a run never lets a damaged or compromised GitHub repository wipe its backup.
+# A push that would force-update the default branch, change or delete a tag, or delete more
+# than MAX_BRANCH_DELETES branches at once is held back: new commits are still copied, but
+# nothing on GitLab is overwritten or deleted, and the run ends with a warning. After checking
+# GitHub, run the workflow by hand with allow_rewrites ticked to let the change through.
+#
 # Environment: GITLAB_TOKEN GITLAB_GROUP TOKEN_2B TOKEN_D1W DRY_RUN (1 = only count)
+#              ALLOW_REWRITES (1 = let held-back rewrites through)
 set -uo pipefail
 
 MAX_ASSET_MB=${MAX_ASSET_MB:-1024}   # release files larger than this are skipped (with a warning)
+MAX_BRANCH_DELETES=${MAX_BRANCH_DELETES:-10}
 EXPORT_BRANCH=github-export
 AUTHOR_NAME="Faisal AlDossary"
 AUTHOR_EMAIL="62283064+2B-4G10@users.noreply.github.com"
@@ -40,16 +48,46 @@ for t in GITLAB_TOKEN TOKEN_2B TOKEN_D1W; do
   [ -n "${!t:-}" ] || { echo "::error::Secret for $t is not set."; exit 1; }
 done
 
-basic() { printf 'AUTHORIZATION: basic %s' "$(printf '%s:%s' "$1" "$2" | base64 -w0)"; }
+# An Authorization header for git. Its encoded value is masked too: GitHub only masks the raw
+# secret, so the encoded form would otherwise show in the public log if anything printed it.
+basic() {
+  local enc; enc=$(printf '%s:%s' "$1" "$2" | base64 -w0)
+  echo "::add-mask::$enc" >&2
+  printf 'AUTHORIZATION: basic %s' "$enc"
+}
 GL_AUTH=$(basic oauth2 "$GITLAB_TOKEN")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-total=0 code_ok=0 lfs_repos=0 wikis=0 exports=0 assets_new=0 assets_skipped=0 failed=0
+total=0 code_ok=0 lfs_repos=0 wikis=0 exports=0 assets_new=0 assets_skipped=0 failed=0 held=0
 warn() { failed=$((failed + 1)); echo "::warning::Repository number $total: $1"; }
 
-# A name usable as one path segment.
-safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._+=@-' '_'; }
+# A name usable as one path segment (no slashes, no leading dot).
+safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._+=@-' '_' | sed 's/^\./_/'; }
+
+# Mirror push with the safety brake. dir url refspec... (each refspec forced, '+...').
+# A dry run first lists what the push would change on GitLab.
+guarded_push() {
+  local dir=$1 url=$2 head plan risky; shift 2
+  head=$(git -C "$dir" symbolic-ref -q HEAD || echo refs/heads/main)
+  plan=$(git -C "$dir" push --dry-run --porcelain --prune "$url" "$@" 2>/dev/null) || plan=""
+  risky=$(printf '%s\n' "$plan" | awk -F'\t' -v head="$head" -v max="$MAX_BRANCH_DELETES" '
+    { split($2, r, ":"); dst = r[2] }
+    $1 == "+" && (dst == head || dst ~ /^refs\/tags\//) { n++ }
+    $1 == "-" && dst ~ /^refs\/tags\// { n++ }
+    $1 == "-" && dst ~ /^refs\/heads\// { d++ }
+    END { print (n > 0 || d > max) ? 1 : 0 }')
+  if [ "$risky" = 1 ] && [ "${ALLOW_REWRITES:-0}" != 1 ]; then
+    held=$((held + 1))
+    echo "::warning::Repository number $total: history rewrite or mass deletion held back."
+    # Copy new commits only: no force, no prune. Refused updates are the ones held back.
+    local plain=() spec
+    for spec in "$@"; do plain+=("${spec#+}"); done
+    git -C "$dir" push -q "$url" "${plain[@]}" >/dev/null 2>&1
+    return 0
+  fi
+  git -C "$dir" push -q --prune "$url" "$@" >/dev/null 2>&1
+}
 
 # All pages of a list endpoint as one JSON array, keys sorted so unchanged data stays identical.
 # $2 is an optional jq filter for each item, to drop fields that change without a real change.
@@ -62,10 +100,10 @@ copy_code() {  # owner name target -> 0 on success
     clone -q --bare "https://github.com/$1/$2.git" "$dir" >/dev/null 2>&1 || return 1
   git -C "$dir" config http.https://github.com/.extraheader "$GH_AUTH"
   git -C "$dir" config http.https://gitlab.com/.extraheader "$GL_AUTH"
-  # --prune removes branches and tags deleted on GitHub; the export branch is left alone.
-  git -C "$dir" push -q --prune "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
-    "^refs/heads/$EXPORT_BRANCH" \
-    >/dev/null 2>&1 || return 1
+  # Prunes branches and tags deleted on GitHub (behind the safety brake); the export branch
+  # is left alone.
+  guarded_push "$dir" "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
+    "^refs/heads/$EXPORT_BRANCH" || return 1
   if [ -n "$(git -C "$dir" lfs ls-files --all --name-only 2>/dev/null | head -n 1)" ]; then
     if git -C "$dir" lfs fetch --all origin >/dev/null 2>&1 \
        && git -C "$dir" lfs push --all "$url" >/dev/null 2>&1; then
@@ -82,9 +120,8 @@ copy_wiki() {  # owner name target; a repository without wiki pages has nothing 
   rm -rf "$dir"
   git -c "http.https://github.com/.extraheader=$GH_AUTH" \
     clone -q --bare "https://github.com/$1/$2.wiki.git" "$dir" >/dev/null 2>&1 || return 0
-  if git -C "$dir" -c "http.https://gitlab.com/.extraheader=$GL_AUTH" \
-       push -q --prune "https://gitlab.com/$GITLAB_GROUP/$3.wiki.git" '+refs/heads/*:refs/heads/*' \
-       >/dev/null 2>&1; then
+  git -C "$dir" config http.https://gitlab.com/.extraheader "$GL_AUTH"
+  if guarded_push "$dir" "https://gitlab.com/$GITLAB_GROUP/$3.wiki.git" '+refs/heads/*:refs/heads/*'; then
     wikis=$((wikis + 1))
   else
     warn "The wiki was not copied."
@@ -192,7 +229,8 @@ LIST
     echo "Code copied for $code_ok of $total repositories (Git LFS files in $lfs_repos)."
     echo "Wikis copied: $wikis. Exports of issues, pull requests and releases: $exports."
     echo "New release files: $assets_new; skipped as larger than $MAX_ASSET_MB MB: $assets_skipped."
-    echo "Problems: $failed."
+    echo "Problems: $failed. Rewrites held back by the safety brake: $held."
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-[ "$failed" = 0 ]
+# A held-back rewrite also fails the run, so GitHub emails about it.
+[ "$failed" = 0 ] && [ "$held" = 0 ]
