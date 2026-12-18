@@ -9,7 +9,9 @@ name: GitLab backup
 #   wiki     the GitHub wiki, into the GitLab project's wiki
 #   export   issues, pull requests, comments, reviews and releases with their files, on the
 #            branch "github-export" of the same GitLab project
-# Nothing is deleted on GitLab: deleted branches, issues and release files stay (it is a backup).
+# Each run leaves a clean mirror: branches, tags and release files deleted on GitHub leave the
+# current view on GitLab, while the github-export branch's history keeps every earlier state.
+# Repositories deleted or renamed on GitHub keep their GitLab project untouched.
 # Not copied: Actions secrets and repository settings (GitHub never hands those out).
 # A project that does not exist yet is created by the push itself; GitLab makes it private.
 #   2B-4G10/<name>     -> <GITLAB_GROUP>/<name>
