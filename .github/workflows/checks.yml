@@ -1,0 +1,14 @@
+name: Repo checks
+
+# This repository's own gate: calls the reusable "No AI traces and secrets" check that lives here.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+jobs:
+  checks:
+    uses: ./.github/workflows/repo-checks.yml
+    with:
+      branch_policy: no-claude
