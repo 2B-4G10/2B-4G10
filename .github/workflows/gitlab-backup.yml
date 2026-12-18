@@ -12,6 +12,9 @@ name: GitLab backup
 # Each run leaves a clean mirror: branches, tags and release files deleted on GitHub leave the
 # current view on GitLab, while the github-export branch's history keeps every earlier state.
 # Repositories deleted or renamed on GitHub keep their GitLab project untouched.
+# Safety brake: a run that would force-update a default branch, change or delete a tag, or delete
+# many branches at once holds that change back and fails, so a damaged or compromised GitHub
+# repository cannot wipe its backup. Run by hand with allow_rewrites ticked to let it through.
 # Not copied: Actions secrets and repository settings (GitHub never hands those out).
 # A project that does not exist yet is created by the push itself; GitLab makes it private.
 #   2B-4G10/<name>     -> <GITLAB_GROUP>/<name>
@@ -36,6 +39,10 @@ on:
         description: Only count what would be copied
         type: boolean
         default: true
+      allow_rewrites:
+        description: Let through a held-back history rewrite or mass deletion (check GitHub first)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +62,7 @@ jobs:
       TOKEN_2B: ${{ secrets.GH_BACKUP_TOKEN }}
       TOKEN_D1W: ${{ secrets.GH_BACKUP_TOKEN_D1W }}
       DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '1' || '0' }}
+      ALLOW_REWRITES: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_rewrites) && '1' || '0' }}
     steps:
       - name: Back up repositories
         env:
