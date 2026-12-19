@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="200" viewBox="0 0 420 200" role="img" aria-label="Most used languages">
+<title>Most used languages</title>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}</style>
+<defs><linearGradient id="bgg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f5f3ff"/></linearGradient><linearGradient id="ttl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0891B2"/><stop offset="1" stop-color="#7C3AED"/></linearGradient></defs>
+<rect x="0.5" y="0.5" width="419" height="199" rx="12" fill="url(#bgg)" stroke="#d0d7de"/>
+<text x="24" y="38" font-size="17" font-weight="700" fill="url(#ttl)">Most used languages</text>
+<rect x="24" y="46" width="36" height="3" rx="1.5" fill="url(#ttl)"/><circle cx="66" cy="47.5" r="2" fill="#B8893B"/>
+<clipPath id="bar"><rect x="24" y="64" width="372" height="10" rx="5"/></clipPath>
+<rect x="24" y="64" width="372" height="10" rx="5" fill="#eaeef2"/>
+<g clip-path="url(#bar)">
+<rect x="24.00" y="64" width="310.50" height="10" fill="#A97BFF"/>
+<rect x="334.00" y="64" width="35.74" height="10" fill="#89e051"/>
+<rect x="369.24" y="64" width="27.26" height="10" fill="#3572A5"/>
+</g>
+<circle cx="30" cy="103" r="6" fill="#A97BFF"/>
+<text x="44" y="108" font-size="14" fill="#1f2328">Kotlin <tspan fill="#59636e">83.3%</tspan></text>
+<circle cx="226" cy="103" r="6" fill="#89e051"/>
+<text x="240" y="108" font-size="14" fill="#1f2328">Shell <tspan fill="#59636e">9.5%</tspan></text>
+<circle cx="30" cy="131" r="6" fill="#3572A5"/>
+<text x="44" y="136" font-size="14" fill="#1f2328">Python <tspan fill="#59636e">7.2%</tspan></text>
+</svg>
