@@ -11,6 +11,9 @@ name: Repo checks (reusable)
 #   "secret-scan: allow".
 # branch_policy: no-claude (default) rejects only claude/ branch names; random-hex requires an
 #   8-16 hex head-branch name with 2+ digits and 2+ letters, or a dependabot/ one.
+# New branches follow the same rule, with or without a pull request: a caller that also runs on
+# "create" gets the "new branch name" job, which fails when a branch is pushed under a name the
+# policy rejects (Dependabot's own branches are let through).
 # An AI footer in a pull request's description only gets a warning: it never reaches the history.
 # A pull request's title is checked too, since it becomes the merge commit's message; editing the
 # title runs the check again. A push that is a merged pull request is not checked twice.
@@ -36,7 +39,7 @@ jobs:
     name: check (AI traces, secrets)
     # A push of a merged pull request ("Title (#N)" or "Merge pull request #N") was already
     # checked on its pull request, title included, so it is skipped before a runner starts.
-    if: "${{ github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request #') || contains(github.event.head_commit.message, ' (#')) }}"
+    if: "${{ github.event_name != 'create' && (github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request #') || contains(github.event.head_commit.message, ' (#'))) }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -151,4 +154,34 @@ jobs:
               print(f"::error::{e}")
           print(f"{len(errors)} problem(s) in {len(files)} files and the commits {os.environ['RANGE']}.")
           sys.exit(1 if errors else 0)
+          PY
+
+  # A new branch must follow the policy too, with or without a pull request.
+  names:
+    name: new branch name
+    if: github.event_name == 'create' && github.ref_type == 'branch' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      BRANCH: ${{ github.ref_name }}
+      BRANCH_POLICY: ${{ inputs.branch_policy }}
+    steps:
+      - name: Check the branch name
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          branch = os.environ["BRANCH"]
+          policy = (os.environ.get("BRANCH_POLICY") or "no-claude").strip()
+          if policy == "random-hex":
+              ok = (re.fullmatch(r"[0-9a-fA-F]{8,16}", branch) is not None
+                    and sum(c.isdigit() for c in branch) >= 2
+                    and sum(c.isalpha() for c in branch) >= 2)
+              hint = "use an 8-16 hex name with at least 2 digits and 2 letters"
+          else:
+              ok = not branch.lower().startswith("claude/")
+              hint = "claude/ branch names end up in merge messages; use a neutral name"
+          if not ok:
+              print(f"::error::Branch {branch}: {hint}. Push the commits under a new name and delete this branch.")
+              sys.exit(1)
+          print(f"Branch {branch} is fine ({policy}).")
           PY
