@@ -1,7 +1,9 @@
 """Builds the profile's live cards from the GitHub API.
 
 Writes to the folder given as the first argument:
-  downloads.json            shields.io endpoint: release downloads across all public repos
+  downloads.json            shields.io endpoint: release downloads across all public repos (a repo
+                            that keeps a running total in total.json on its badges branch counts
+                            by that total, which survives deleted releases)
   languages-{dark,light}.svg  top languages, by bytes of code in my public repos
   overview-{dark,light}.svg   downloads, stars, repos and followers at a glance
   badge-<name>.svg          every badge in badges.json, drawn by shields.io here and served from
@@ -199,8 +201,27 @@ def main():
     own = [get(f"repos/{name}") for name in OWN_REPOS]
     own = [r for r in own if not r.get("private") and not r.get("archived")]
 
-    downloads = 0
-    for name in [r["full_name"] for r in repos + own] + EXTRA_REPOS:
+    # A repo can keep its own running total in total.json on its badges branch, one that survives
+    # deleted releases (GitHub drops an asset's count with its release). That total stands in for
+    # the repos it covers; the rest are summed from their live releases.
+    names = [r["full_name"] for r in repos + own] + EXTRA_REPOS
+    downloads, covered = 0, set()
+    for name in names:
+        try:
+            ledger = json.loads(fetch(f"https://raw.githubusercontent.com/{name}/badges/total.json"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("total"), int):
+            continue
+        covers = set(ledger.get("covers") or [name]) | {name}
+        if covers & covered:
+            continue
+        print(f"{name}: {ledger['total']} downloads, running total for {', '.join(sorted(covers))}")
+        downloads += ledger["total"]
+        covered |= covers
+    for name in names:
+        if name in covered:
+            continue
         n = sum(a["download_count"] for rel in get(f"repos/{name}/releases?per_page=100")
                 for a in rel["assets"])
         print(f"{name}: {n} downloads")
