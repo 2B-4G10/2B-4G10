@@ -39,7 +39,8 @@ jobs:
     name: check (AI traces, secrets)
     # A push of a merged pull request ("Title (#N)" or "Merge pull request #N") was already
     # checked on its pull request, title included, so it is skipped before a runner starts.
-    if: "${{ github.event_name != 'create' && (github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request #') || contains(github.event.head_commit.message, ' (#'))) }}"
+    # Editing the title or description of a closed pull request has nothing left to check either.
+    if: "${{ github.event_name != 'create' && github.event.pull_request.state != 'closed' && (github.event_name != 'push' || !(startsWith(github.event.head_commit.message, 'Merge pull request #') || contains(github.event.head_commit.message, ' (#'))) }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
