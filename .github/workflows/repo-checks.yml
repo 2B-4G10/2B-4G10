@@ -14,7 +14,9 @@ name: Repo checks (reusable)
 # New branches follow the same rule, with or without a pull request: a caller that also runs on
 # "create" gets the "new branch name" job, which fails when a branch is pushed under a name the
 # policy rejects (Dependabot's own branches are let through).
-# An AI footer in a pull request's description only gets a warning: it never reaches the history.
+# AI footers and links are taken out of an open pull request's description, whole lines only. That
+# needs "pull-requests: write" in the caller; without it (or on a fork's pull request, whose token
+# is read-only) there is only a warning, since a description never reaches the history.
 # A pull request's title is checked too, since it becomes the merge commit's message; editing the
 # title runs the check again. A push that is a merged pull request is not checked twice.
 # It uses no actions (plain git and Python), so it runs whatever the repository's Actions policy.
@@ -26,8 +28,8 @@ on:
         type: string
         default: no-claude
 
-permissions:
-  contents: read
+# No permissions here on purpose: the jobs get what the caller grants (contents: read, and
+# pull-requests: write to clean descriptions). The checks never run code from the pull request.
 
 # A newer push to the same pull request cancels the older run; pushes each get their own group.
 concurrency:
@@ -49,11 +51,59 @@ jobs:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       BEFORE: ${{ github.event.before }}
-      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
       PR_TITLE: ${{ github.event.pull_request.title }}
       HEAD_REF: ${{ github.head_ref }}
       BRANCH_POLICY: ${{ inputs.branch_policy }}
     steps:
+      - name: Take AI footers out of the description
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re, urllib.error, urllib.request
+
+          URL = r"https://claude\.(?:ai|com)/[^\s)>\]]*"
+          FOOTER = re.compile(
+              r"\s*(?:<!--\s*claude-projects-attribution.*-->"
+              r"|_?\s*(?:\U0001F916\s*)?Generated (?:with|by) \[?Claude Code\]?(?:\(%s\))?\s*_?"
+              r"|(?:Preview:\s*)?%s"
+              r"|_?(?:Requested by \*\*[^*]+\*\*\s*\u00b7\s*)?\[project thread\]\(%s\)_?)\s*" % (URL, URL, URL), re.I)
+          LEFT = re.compile(r"generated (with|by) \[claude code\]\(|claude\.ai/code|co-authored-by:.*(claude|anthropic)", re.I)
+
+          def clean(body):
+              lines = body.replace("\r\n", "\n").rstrip().split("\n")
+              kept = [line for line in lines if not FOOTER.fullmatch(line)]
+              if len(kept) == len(lines):
+                  return body
+              text = "\n".join(kept).strip("\n").rstrip()
+              # A rule that only set the footer apart goes with it.
+              if FOOTER.fullmatch(lines[-1]) and re.search(r"(^|\n)---$", text):
+                  text = text[:-3].rstrip()
+              return text
+
+          url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{os.environ['PR_NUMBER']}"
+
+          def call(method="GET", data=None):
+              request = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None, headers={
+                  "Authorization": "Bearer " + os.environ["TOKEN"], "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+          # A problem here never fails the check: the description is not part of the history.
+          try:
+              # The description as it is now, not as it was when the event fired.
+              body = call()["body"] or ""
+              new = clean(body)
+              if new != body:
+                  call("PATCH", {"body": new})
+                  body = new
+                  print("Took AI footer or link lines out of the description.")
+              if LEFT.search(body):
+                  print("::warning::The pull request description still has an AI attribution line; remove it.")
+          except (urllib.error.URLError, TimeoutError) as error:
+              print(f"::warning::Could not clean the pull request description ({error}).")
+          PY
+
       - name: Fetch the change
         run: |
           set -euo pipefail
@@ -74,7 +124,7 @@ jobs:
       - name: Check commits, files and secrets
         working-directory: repo
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import os, re, subprocess, sys
           from pathlib import Path
 
@@ -133,7 +183,6 @@ jobs:
                       errors += [f"{rel}:{n}: {what}" for pattern, what in TOKENS if pattern.search(line)]
 
           if os.environ.get("EVENT") == "pull_request":
-              body = os.environ.get("PR_BODY") or ""
               title = os.environ.get("PR_TITLE") or ""
               policy = (os.environ.get("BRANCH_POLICY") or "no-claude").strip()
               head_ref = os.environ.get("HEAD_REF") or ""
@@ -148,8 +197,6 @@ jobs:
                           errors.append(f"branch {head_ref!r}: use an 8-16 hex name with at least 2 digits and 2 letters, or a dependabot/ branch")
               elif head_ref.lower().startswith("claude/"):
                   errors.append(f"branch {head_ref}: claude/ branch names end up in merge messages; use a neutral name")
-              if re.search(r"generated (with|by) \[claude code\]\(|claude\.ai/code|co-authored-by:.*(claude|anthropic)", body, re.I):
-                  print("::warning::The pull request description has an AI attribution line; remove it.")
 
           for e in errors:
               print(f"::error::{e}")

@@ -9,6 +9,11 @@ on:
   # A new branch is checked for its name too (the reusable's "new branch name" job).
   create:
 
+permissions:
+  contents: read
+  # The check takes AI footers out of a pull request's description.
+  pull-requests: write
+
 jobs:
   checks:
     uses: ./.github/workflows/repo-checks.yml
