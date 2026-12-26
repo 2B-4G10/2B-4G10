@@ -15,8 +15,8 @@ name: GitLab backup
 # Long term: before anything on GitLab is deleted or overwritten, its old commit is saved under a
 # hidden refs/archive/... ref in the same project, so no history is ever garbage-collected; and the
 # run fails 21 days before a GitHub token expires, so GitHub emails in time to renew it.
-# Safety brake: a run that would force-update a default branch, change or delete a tag, or delete
-# many branches at once holds that change back and fails, so a damaged or compromised GitHub
+# Safety brake: a run that would force-update a default branch, change a tag, or delete many
+# branches or tags at once holds that change back and fails, so a damaged or compromised GitHub
 # repository cannot wipe its backup. Run by hand with allow_rewrites ticked to let it through.
 # Not copied: Actions secrets and repository settings (GitHub never hands those out).
 # A project that does not exist yet is created by the push itself; GitLab makes it private.

@@ -28,10 +28,13 @@
 # Logs are public, so no repository, file or group name is printed; only counts are.
 #
 # Safety brake: a run never lets a damaged or compromised GitHub repository wipe its backup.
-# A push that would force-update the default branch, change or delete a tag, or delete more
-# than MAX_BRANCH_DELETES branches at once is held back: new commits are still copied, but
-# nothing on GitLab is overwritten or deleted, and the run ends with a warning. After checking
-# GitHub, run the workflow by hand with allow_rewrites ticked to let the change through.
+# A push that would force-update the default branch, change a tag, or delete more than
+# MAX_BRANCH_DELETES branches or MAX_TAG_DELETES tags at once is held back: new commits are
+# still copied, but nothing on GitLab is overwritten or deleted, and the run ends with a
+# warning. After checking GitHub, run the workflow by hand with allow_rewrites ticked to let
+# the change through.
+# A few deleted tags are normal: release workflows drop the tags of old releases, and their
+# commits are archived first (below).
 #
 # Long-term history: before a push deletes or force-updates a branch or tag on GitLab, its old
 # commit is saved under refs/archive/<UTC time>/heads/<name> (or .../tags/<name>) in the same
@@ -49,6 +52,7 @@ set -uo pipefail
 
 MAX_ASSET_MB=${MAX_ASSET_MB:-1024}   # release files larger than this are skipped (with a warning)
 MAX_BRANCH_DELETES=${MAX_BRANCH_DELETES:-10}
+MAX_TAG_DELETES=${MAX_TAG_DELETES:-10}
 TOKEN_WARN_DAYS=${TOKEN_WARN_DAYS:-21}
 RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 EXPORT_BRANCH=github-export
@@ -83,12 +87,13 @@ guarded_push() {
   local dir=$1 url=$2 head plan risky; shift 2
   head=$(git -C "$dir" symbolic-ref -q HEAD || echo refs/heads/main)
   plan=$(git -C "$dir" push --dry-run --porcelain --prune "$url" "$@" 2>/dev/null) || plan=""
-  risky=$(printf '%s\n' "$plan" | awk -F'\t' -v head="$head" -v max="$MAX_BRANCH_DELETES" '
+  risky=$(printf '%s\n' "$plan" | awk -F'\t' -v head="$head" -v max="$MAX_BRANCH_DELETES" \
+    -v tagmax="$MAX_TAG_DELETES" '
     { split($2, r, ":"); dst = r[2] }
     $1 == "+" && (dst == head || dst ~ /^refs\/tags\//) { n++ }
-    $1 == "-" && dst ~ /^refs\/tags\// { n++ }
+    $1 == "-" && dst ~ /^refs\/tags\// { t++ }
     $1 == "-" && dst ~ /^refs\/heads\// { d++ }
-    END { print (n > 0 || d > max) ? 1 : 0 }')
+    END { print (n > 0 || d > max || t > tagmax) ? 1 : 0 }')
   if [ "$risky" = 1 ] && [ "${ALLOW_REWRITES:-0}" != 1 ]; then
     held=$((held + 1))
     echo "::warning::Repository number $total: history rewrite or mass deletion held back."
