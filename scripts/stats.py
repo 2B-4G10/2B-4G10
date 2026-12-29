@@ -45,11 +45,13 @@ LANG_TOKEN = os.environ.get("LANG_TOKEN", "")
 LANG_ORG = os.environ.get("LANG_ORG", "")
 LANG_ORG_TOKEN = os.environ.get("LANG_ORG_TOKEN", "")
 
-# GitHub's own language colours (github-linguist), for the languages these repos are likely to have.
+# The main languages use their logo colours. Java's orange is lighter than its logo so it stays apart from
+# Swift's, and C++ takes the light blue of its logo so it stays apart from Python's dark blue.
+# The rest use GitHub's own language colours (github-linguist).
 COLOURS = {
-    "Java": "#b07219", "Kotlin": "#A97BFF", "Python": "#3572A5", "Swift": "#F05138",
-    "Shell": "#89e051", "C": "#555555", "C++": "#f34b7d", "C#": "#178600",
-    "JavaScript": "#f1e05a", "TypeScript": "#3178c6", "HTML": "#e34c26", "CSS": "#663399",
+    "Java": "#F8981D", "Kotlin": "#7F52FF", "Python": "#306998", "Swift": "#F05138",
+    "Shell": "#89e051", "C": "#555555", "C++": "#659AD2", "C#": "#178600",
+    "JavaScript": "#F7DF1E", "TypeScript": "#3178c6", "HTML": "#e34c26", "CSS": "#663399",
     "Objective-C": "#438eff", "Objective-C++": "#6866fb", "Logos": "#bec7ae", "Makefile": "#427819",
     "Go": "#00ADD8", "Rust": "#dea584", "Dart": "#00B4AB", "PowerShell": "#012456",
     "Batchfile": "#C1F12E", "Dockerfile": "#384d54", "Ruby": "#701516", "PHP": "#4F5D95",
@@ -199,7 +201,7 @@ def languages_svg(theme, langs):
     if rest:
         shown.append(("Other", rest))
 
-    # One rounded bar split into each language's share.
+    # One rounded bar split into each language's share, with a thin gap between neighbours.
     bar, x, bar_w = [], 24.0, width - 48
     bar.append(f'<clipPath id="bar"><rect x="24" y="64" width="{bar_w}" height="10" rx="5"/></clipPath>')
     bar.append(f'<rect x="24" y="64" width="{bar_w}" height="10" rx="5" fill="{t["track"]}"/>')
@@ -207,7 +209,7 @@ def languages_svg(theme, langs):
     for lang, v in shown:
         w = bar_w * v / total
         fill = t["muted"] if lang == "Other" else colour(lang)
-        bar.append(f'<rect x="{x:.2f}" y="64" width="{w + 0.5:.2f}" height="10" fill="{fill}"/>')
+        bar.append(f'<rect x="{x:.2f}" y="64" width="{max(w - (2 if (lang, v) != shown[-1] else 0), 1):.2f}" height="10" fill="{fill}"/>')
         x += w
     bar.append("</g>")
 
