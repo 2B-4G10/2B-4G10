@@ -4,7 +4,10 @@ Writes to the folder given as the first argument:
   downloads.json            shields.io endpoint: release downloads across all public repos (a repo
                             that keeps a running total in total.json on its badges branch counts
                             by that total, which survives deleted releases)
-  languages-{dark,light}.svg  top languages, by bytes of code in my public repos
+  languages-{dark,light}.svg  top languages, by bytes of code across all my projects. Most of the
+                            source is in private repos, so counting only the public ones is wrong.
+                            Only the totals are published or logged, never a private repo's name.
+                            If a repo can't be read, the last cards are kept from the stats branch.
   overview-{dark,light}.svg   downloads, stars, repos and followers at a glance
   badge-<name>.svg          every badge in badges.json, drawn by shields.io here and served from
                             this repo, so the profile never waits on shields.io (GitHub's image
@@ -19,11 +22,14 @@ Settings come from the environment:
   SKIP_LANGS    what the language card leaves out, such as upstream code in forks (comma-separated
                 repo names, or repo:Language to drop one language of a repo)
   GH_TOKEN      a token for the API (the workflow's own token is enough)
+  LANG_TOKEN    a read-only token that also sees my private repos, for the language card
+  LANG_ORG, LANG_ORG_TOKEN   an organisation whose repos count too, and a token that sees them
 """
 
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from html import escape
@@ -35,6 +41,9 @@ EXTRA_REPOS = [r.strip() for r in os.environ.get("EXTRA_REPOS", "").split(",") i
 OWN_REPOS = [r.strip() for r in os.environ.get("OWN_REPOS", "").split(",") if r.strip()]
 SKIP_LANGS = {r.strip().lower() for r in os.environ.get("SKIP_LANGS", "").split(",") if r.strip()}
 TOKEN = os.environ.get("GH_TOKEN", "")
+LANG_TOKEN = os.environ.get("LANG_TOKEN", "")
+LANG_ORG = os.environ.get("LANG_ORG", "")
+LANG_ORG_TOKEN = os.environ.get("LANG_ORG_TOKEN", "")
 
 # GitHub's own language colours (github-linguist), for the languages these repos are likely to have.
 COLOURS = {
@@ -62,7 +71,7 @@ WIDTH, HEIGHT = 420, 200
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
 
 
-def get(path):
+def get(path, token=TOKEN):
     """Fetches every page of an API list (or a single object)."""
     url, items = f"{API}/{path}", []
     while url:
@@ -70,7 +79,7 @@ def get(path):
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": f"{USER}-profile-stats",
-            **({"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}),
+            **({"Authorization": f"Bearer {token}"} if token else {}),
         })
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.load(resp)
@@ -107,6 +116,43 @@ def badges(out, values):
                 print(f"badge {name}: {attempt}: {e}")
         else:
             print(f"badge {name}: no copy, left out")
+
+
+def all_languages():
+    """Bytes of code per language across my repos, private ones included, or None if any can't be read.
+
+    Run logs are public, so nothing here may print a repo's name."""
+    sources = [("user/repos?affiliation=owner&per_page=100", LANG_TOKEN)]
+    if LANG_ORG:
+        sources.append((f"orgs/{LANG_ORG}/repos?type=all&per_page=100", LANG_ORG_TOKEN))
+    langs = {}
+    try:
+        for path, token in sources:
+            if not token:
+                raise ValueError("a token is missing")
+            private = 0
+            for r in get(path, token):
+                name = r["name"].lower()
+                if r["fork"] or r["archived"] or name in SKIP_LANGS:
+                    continue
+                private += r["private"]
+                for lang, size in get(f"repos/{r['full_name']}/languages", token).items():
+                    if f"{name}:{lang.lower()}" not in SKIP_LANGS:
+                        langs[lang] = langs.get(lang, 0) + size
+            # A token that lost its access still lists the public repos, which would skew the card.
+            if not private:
+                raise ValueError("no private repos in sight")
+    except (OSError, ValueError) as e:
+        reason = f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+        print(f"::warning::The language card was not updated ({reason}); check the LANG_TOKEN secrets.")
+        return None
+    return langs
+
+
+def keep_last(out, name):
+    """Copies a file as last published on the stats branch."""
+    repo = os.environ.get("GITHUB_REPOSITORY", f"{USER}/{USER}")
+    (out / name).write_bytes(fetch(f"https://raw.githubusercontent.com/{repo}/stats/{name}"))
 
 
 def short(n):
@@ -227,14 +273,7 @@ def main():
         print(f"{name}: {n} downloads")
         downloads += n
 
-    langs = {}
-    for r in repos:
-        name = r["name"].lower()
-        if name in SKIP_LANGS:
-            continue
-        for lang, size in get(f"repos/{r['full_name']}/languages").items():
-            if f"{name}:{lang.lower()}" not in SKIP_LANGS:
-                langs[lang] = langs.get(lang, 0) + size
+    langs = all_languages()
     print("languages:", langs)
 
     stars = sum(r["stargazers_count"] for r in repos + own)
@@ -252,7 +291,10 @@ def main():
     badges(out, {"downloads": urllib.parse.quote(short(downloads)),
                  "stars": urllib.parse.quote(short(stars))})
     for theme in THEMES:
-        (out / f"languages-{theme}.svg").write_text(languages_svg(theme, langs))
+        if langs is None:
+            keep_last(out, f"languages-{theme}.svg")
+        else:
+            (out / f"languages-{theme}.svg").write_text(languages_svg(theme, langs))
         (out / f"overview-{theme}.svg").write_text(overview_svg(theme, facts))
 
 

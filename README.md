@@ -103,7 +103,7 @@
   <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/languages-light.svg" width="400" alt="Most used languages">
 </picture>
 
-<sub>Updated every six hours from my public repos.</sub>
+<sub>Updated daily. Languages count all my projects, public and private.</sub>
 
 </div>
 
@@ -116,6 +116,7 @@
 **Languages** &nbsp;
 ![Java](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-java.svg)
 ![Kotlin](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-kotlin.svg)
+![JavaScript](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-javascript.svg)
 ![Python](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-python.svg)
 ![Swift](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-swift.svg)
 ![C++](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-cpp.svg)
