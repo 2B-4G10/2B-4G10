@@ -29,13 +29,20 @@ jobs:
       # Re: TeleVIP and Telltrace moved to the Dream1Works organisation, but they are still my
       # projects: their downloads, stars and the projects themselves count.
       OWN_REPOS: Dream1Works/Re-TeleVIP, Dream1Works/Telltrace
-      # Code I didn't write doesn't count towards my languages: YouPlus and LSPatch are forks of
-      # other people's projects.
+      # Code I didn't write doesn't count towards my languages: forks are left out, and so are YouPlus
+      # and LSPatch, other people's projects. Generated and upstream code inside my own repos is
+      # marked in each repo's .gitattributes, so GitHub's own language bars leave it out too.
       SKIP_LANGS: YouPlus, LSPatch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the cards
+        env:
+          # The backup's read-only tokens: most of my source is in private repos. Only the language
+          # totals are published; repo names never reach the (public) log.
+          LANG_TOKEN: ${{ secrets.GH_BACKUP_TOKEN }}
+          LANG_ORG: Dream1Works
+          LANG_ORG_TOKEN: ${{ secrets.GH_BACKUP_TOKEN_D1W }}
         run: python3 scripts/stats.py stats
 
       - name: Publish to the stats branch

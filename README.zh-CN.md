@@ -103,7 +103,7 @@
   <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/languages-light.svg" width="400" alt="最常用的语言">
 </picture>
 
-<sub>根据我的公开仓库，每六小时更新一次。</sub>
+<sub>每日更新。语言统计涵盖我的所有公开和私有项目。</sub>
 
 </div>
 
@@ -116,6 +116,7 @@
 **编程语言** &nbsp;
 ![Java](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-java.svg)
 ![Kotlin](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-kotlin.svg)
+![JavaScript](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-javascript.svg)
 ![Python](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-python.svg)
 ![Swift](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-swift.svg)
 ![C++](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-cpp.svg)

@@ -105,7 +105,7 @@
   <img src="https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/languages-light.svg" width="400" alt="أكثر اللغات استخدامًا">
 </picture>
 
-<sub>تُحدَّث كل ست ساعات من مستودعاتي العامة.</sub>
+<sub>تُحدَّث يوميًا، وتشمل اللغات جميع مشاريعي العامة والخاصة.</sub>
 
 </div>
 
@@ -118,6 +118,7 @@
 **لغات البرمجة** &nbsp;
 ![Java](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-java.svg)
 ![Kotlin](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-kotlin.svg)
+![JavaScript](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-javascript.svg)
 ![Python](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-python.svg)
 ![Swift](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-swift.svg)
 ![C++](https://raw.githubusercontent.com/2B-4G10/2B-4G10/stats/badge-cpp.svg)
