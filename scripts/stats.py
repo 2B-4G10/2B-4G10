@@ -214,7 +214,7 @@ def languages_svg(theme, langs):
     legend = []
     for i, (lang, v) in enumerate(shown):
         lx = 24 + (i % 2) * 196
-        ly = 108 + (i // 2) * 28
+        ly = 106 + (i // 2) * 25
         fill = t["muted"] if lang == "Other" else colour(lang)
         pct = f"{100 * v / total:.1f}%"
         legend.append(f'<circle cx="{lx + 6}" cy="{ly - 5}" r="6" fill="{fill}"/>')
