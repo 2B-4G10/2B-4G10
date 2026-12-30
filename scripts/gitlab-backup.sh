@@ -43,6 +43,10 @@
 #   git fetch <project> 'refs/archive/*:refs/archive/*'
 # If the old commit cannot be saved first, nothing is deleted or overwritten.
 #
+# Renamed default branch: GitLab refuses to delete a project's default branch, and that refusal
+# rejects the whole push. So when a repository's default branch is renamed on GitHub, the old one
+# stays on GitLab as it was, and the new one is copied beside it.
+#
 # Expiring tokens: the run fails TOKEN_WARN_DAYS before a token expires, so GitHub emails in
 # time to renew it.
 #
@@ -84,8 +88,15 @@ safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._+=@-' '_' | sed 's/^\./_/'; }
 # Mirror push with the safety brake. dir url refspec... (each refspec forced, '+...').
 # A dry run first lists what the push would change on GitLab.
 guarded_push() {
-  local dir=$1 url=$2 head plan risky; shift 2
+  local dir=$1 url=$2 head plan risky gl_head; shift 2
   head=$(git -C "$dir" symbolic-ref -q HEAD || echo refs/heads/main)
+  # GitLab's own default branch cannot be deleted: leave it out if GitHub no longer has it.
+  gl_head=$(git -C "$dir" ls-remote --symref "$url" HEAD 2>/dev/null \
+    | sed -n 's/^ref: \(refs\/heads\/.*\)\tHEAD$/\1/p')
+  if [ -n "$gl_head" ] && [ "$gl_head" != "refs/heads/$EXPORT_BRANCH" ] \
+     && ! git -C "$dir" show-ref -q --verify "$gl_head"; then
+    set -- "$@" "^$gl_head"
+  fi
   plan=$(git -C "$dir" push --dry-run --porcelain --prune "$url" "$@" 2>/dev/null) || plan=""
   risky=$(printf '%s\n' "$plan" | awk -F'\t' -v head="$head" -v max="$MAX_BRANCH_DELETES" \
     -v tagmax="$MAX_TAG_DELETES" '
