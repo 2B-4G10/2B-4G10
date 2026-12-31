@@ -18,4 +18,4 @@ jobs:
   checks:
     uses: ./.github/workflows/repo-checks.yml
     with:
-      branch_policy: no-claude
+      branch_policy: random-hex
