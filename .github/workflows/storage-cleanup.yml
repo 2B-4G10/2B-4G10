@@ -63,7 +63,7 @@ permissions:
 jobs:
   prune:
     name: Delete old artifacts and dead caches
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
